@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 
 function Expenses() {
@@ -13,7 +13,12 @@ function Expenses() {
   const [darkMode, setDarkMode] = useState(false);
   const [editId, setEditId] = useState(null);
 
+  const hasFetched = useRef(false);
+
   useEffect(() => {
+    // Prevent duplicate fetches in React StrictMode during development
+    if (hasFetched.current) return;
+    hasFetched.current = true;
     fetchExpenses();
   }, []);
 
@@ -29,24 +34,29 @@ function Expenses() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
+      const payload = {
+        description: description.trim(),
+        amount: Number(amount),
+        category,
+        date, // yyyy-mm-dd works for backend Date casting
+      };
+
       if (editId) {
-        await axios.put(`http://localhost:5000/expenses/${editId}`, {
-          description,
-          amount,
-          category,
-          date,
-        });
+        const res = await axios.put(
+          `http://localhost:5000/expenses/${editId}`,
+          payload
+        );
+        setExpenses((prev) =>
+          prev.map((exp) => (exp._id === editId ? res.data : exp))
+        );
       } else {
-        const res = await axios.post("http://localhost:5000/expenses/add", {
-          description,
-          amount,
-          category,
-          date,
-        });
-        setExpenses([res.data, ...expenses]);
+        const res = await axios.post(
+          "http://localhost:5000/expenses/add",
+          payload
+        );
+        setExpenses((prev) => [res.data, ...prev]);
       }
       resetForm();
-      fetchExpenses();
     } catch (err) {
       console.error(err);
     }
@@ -63,12 +73,31 @@ function Expenses() {
     }
   };
 
+  const toInputDate = (value) => {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    // Convert to local date string yyyy-mm-dd for <input type="date">
+    const tzOffsetMs = d.getTimezoneOffset() * 60 * 1000;
+    const local = new Date(d.getTime() - tzOffsetMs);
+    return local.toISOString().slice(0, 10);
+  };
+
+  const toDisplayDate = (value) => {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "-";
+    return d.toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  };
+
   const handleEdit = (exp) => {
     setEditId(exp._id);
     setDescription(exp.description);
-    setAmount(exp.amount);
+    setAmount(String(exp.amount));
     setCategory(exp.category);
-    setDate(exp.date);
+    setDate(toInputDate(exp.date));
   };
 
   const resetForm = () => {
@@ -79,20 +108,24 @@ function Expenses() {
     setEditId(null);
   };
 
-  const filteredExpenses = expenses
-    .filter((exp) =>
+  const filteredExpenses = useMemo(() => {
+    const bySearch = expenses.filter((exp) =>
       exp.description.toLowerCase().includes(search.toLowerCase())
-    )
-    .filter((exp) =>
+    );
+    const byCategory = bySearch.filter((exp) =>
       filterCategory === "All" ? true : exp.category === filterCategory
-    )
-    .sort((a, b) => {
+    );
+    const sorted = [...byCategory].sort((a, b) => {
       if (sortType === "amount-high") return b.amount - a.amount;
       if (sortType === "amount-low") return a.amount - b.amount;
-      if (sortType === "latest") return new Date(b.date) - new Date(a.date);
-      if (sortType === "oldest") return new Date(a.date) - new Date(b.date);
+      if (sortType === "latest")
+        return new Date(b.date) - new Date(a.date);
+      if (sortType === "oldest")
+        return new Date(a.date) - new Date(b.date);
       return 0;
     });
+    return sorted;
+  }, [expenses, search, filterCategory, sortType]);
 
   return (
     <div
@@ -164,6 +197,7 @@ function Expenses() {
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="form-control"
+                required
               />
             </div>
             <div className="col-md-2 d-flex gap-2">
@@ -248,7 +282,7 @@ function Expenses() {
                     <td>{exp.description}</td>
                     <td>${exp.amount}</td>
                     <td>{exp.category}</td>
-                    <td>{exp.date}</td>
+                  <td>{toDisplayDate(exp.date)}</td>
                     <td>
                       <button
                         className="btn btn-sm btn-outline-primary me-2"
