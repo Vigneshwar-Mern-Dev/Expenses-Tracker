@@ -32,11 +32,32 @@ router.get("/", async (req, res) => {
 
 router.put("/:id", async (req, res) => {
   try {
-    const updated = await Expense.findByIdAndUpdate(req.params.id, req.body, {
+    // Whitelist allowed fields to prevent unintended updates
+    const allowedFields = ["description", "amount", "category", "date"];
+    const update = {};
+    for (const field of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+        update[field] = req.body[field];
+      }
+    }
+
+    const updated = await Expense.findByIdAndUpdate(req.params.id, update, {
       new: true,
+      runValidators: true,
+      context: "query",
     });
+
+    if (!updated) {
+      return res.status(404).json({ message: "Expense not found" });
+    }
+
     res.json(updated);
   } catch (err) {
+    if (err && err.name === "CastError") {
+      return res
+        .status(400)
+        .json({ message: "Invalid expense id", error: err.message });
+    }
     res
       .status(500)
       .json({ message: "Error updating expense", error: err.message });
